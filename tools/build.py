@@ -5,7 +5,7 @@
 dist/index.html     高鐵, 臺鐵 and the five metro systems with their light rails on one map
 dist/artifact.html  index.html's body only, for hosts that add their own document skeleton
 """
-import json, pathlib
+import datetime, json, pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
@@ -43,6 +43,15 @@ for s in hsr["special"]:
     for d in {d for t in s["trains"] for d in (t["dates"] or [s["from"]])}:
         nos = [t["no"] for t in s["trains"] if t["dates"] is None or d in t["dates"]]
         assert len(nos) == len(set(nos)), f"duplicate 高鐵 train numbers on {d}"
+# extra trains on top of the weekly timetable, each on its own dates (2026 年底週末增班); the file is
+# made from thsr-live's data by transit-watch/tools/thsr_added_export.py, notes and replacements included
+hsr["added"] = [load(p) for p in sorted(DATA.glob("thsr-added-*.json"))]
+for a in hsr["added"]:
+    for d in sorted({d for t in a["trains"] for d in t["dates"]}):
+        assert not any(s["from"] <= d <= s["to"] for s in hsr["special"]), f'{a["name"]}: {d} falls in a 疏運 period'
+        wd = datetime.date.fromisoformat(d).weekday()
+        nos = [t["no"] for t in a["trains"] if d in t["dates"]] + [t["no"] for t in hsr["regular"]["trains"] if t["days"][wd]]
+        assert len(nos) == len(set(nos)), f"duplicate 高鐵 train numbers on {d}"
 tra = load(DATA / "tra-trains.json")
 metro = load(DATA / "metro.json")
 body = (ROOT / "src" / "app.html").read_text(encoding="utf-8")
@@ -55,4 +64,4 @@ dist.mkdir(exist_ok=True)
 (dist / "index.html").write_text(page(body, DESCRIPTION), encoding="utf-8")
 (dist / "artifact.html").write_text(body, encoding="utf-8")
 print(f"dist/index.html {len(body.encode('utf-8')) / 1024:.0f} KB · 捷運 {len(metro['lines'])} lines, {len(metro['stations'])} stations, {len(metro['trips'])} runs · "
-      f"高鐵 {len(hsr['regular']['trains'])} · 臺鐵 {len(tra['trains'])} schedules {tra['dates'][0]}–{tra['dates'][1]}")
+      f"高鐵 {len(hsr['regular']['trains'])} + 增班 {sum(len(a['trains']) for a in hsr['added'])} · 臺鐵 {len(tra['trains'])} schedules {tra['dates'][0]}–{tra['dates'][1]}")
