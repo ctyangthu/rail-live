@@ -168,6 +168,35 @@ def ntdlrt():
     return rows
 
 
+# ── 環狀線: 新北捷運's PDFs are images, read by tools/ocr_timetable.py ──
+# Corrections to that reading, each checked against the PDF by eye (2026-12-15):
+# (station, table, hour): (numbers to drop, numbers to add)
+OCR_FIXES = {
+    ("Y08", "0", 15): ([0], []),       # 15 時 05 13 20 … : the reading invented 00
+    ("Y09", "2", 8): ([], [9]),        # 08 時 00 05 9 14 …: printed "9" for 09, which the reading skips
+    ("Y15", "0", 19): ([5], []),       # 19 時 03 07 12 …: invented 05
+    ("Y17", "2", 12): ([57], []),      # 12 時 06 13 … 51 58: invented 57
+}
+
+
+def ntmc():
+    """[{op NTMC, sid, to Y20 or Y07, mask, deps}]; tables 0/1 are platform 1 (to 新北產業園區) on weekdays and
+    weekends, 2/3 platform 2 (to 大坪林); a terminus has only 0/1, towards the other end"""
+    rows = []
+    for p in sorted((RAW / "ntmc").glob("Y*.tables.json")):
+        sid = p.name[:3]
+        tabs = json.loads(p.read_text())["tables"]
+        for q, t in tabs.items():
+            to = ("Y20" if sid == "Y07" else "Y07") if len(tabs) == 2 else ("Y20" if q in "01" else "Y07")
+            deps = []
+            for h, mins in t.items():
+                drop, add = OCR_FIXES.get((sid, q, int(h)), ([], []))
+                deps += [minute(int(h) % 24, m) for m in sorted(set(mins) - set(drop) | set(add))]
+            rows.append({"op": "NTMC", "sid": sid, "to": to, "mask": WEEKDAYS if q in "02" else WEEKEND,
+                         "deps": [(t, "") for t in sorted(deps)], "src": p.name})
+    return rows
+
+
 # ── 臺中捷運: first and last trains only ──
 def tmrt_first_last():
     """{(station name, toward name): (first, last)} and the headway text"""
@@ -189,7 +218,7 @@ SKIPPED = []
 
 def load_all():
     rows = []
-    for f in (trtc, krtc, klrt, tymc, ntdlrt):
+    for f in (trtc, krtc, klrt, tymc, ntdlrt, ntmc):
         if (RAW / f.__name__).exists(): rows += f()
     return rows
 

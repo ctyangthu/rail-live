@@ -14,8 +14,9 @@ These are the sources the TDX data are checked against (tools/check_official.py)
                                                  www.krtc.com.tw/KLRT/train_timesLRT, first_and_last_train
   tmrt    臺中捷運: one page with every station's first and last trains and the headways
                                                  www.tmrt.com.tw/metro-life/first-last-train
-  ntdlrt  淡海輕軌: every station's timetable (.odt)  www.ntmetro.com.tw/basic/?mode=detail&node=447…460
-新北捷運 publishes nothing machine-readable for 環狀線 (台北捷運 does), 安坑輕軌 or 三鶯線.
+  ntdlrt  淡海輕軌: every station's timetable (.odt)
+  ntmc    環狀線: every station's timetable (.odt), and 三鶯線's published headways  www.ntmetro.com.tw/basic/?mode=detail&node=447…460
+新北捷運 publishes no timetable for 安坑輕軌 or 三鶯線 (only headways and running-time images).
 Files already downloaded are kept; delete raw/official/<name>/ to refresh. Requests are spaced out.
 """
 import datetime, html, http.cookiejar, json, pathlib, re, sys, time, urllib.parse, urllib.request
@@ -129,7 +130,22 @@ def ntdlrt():
             save(OUT / "ntdlrt" / f"{sid}.odt", lambda: get("https://www.ntmetro.com.tw" + html.unescape(u)))
 
 
-JOBS = {"trtc": trtc, "tymc": tymc, "krtc": krtc, "klrt": klrt, "tmrt": tmrt, "ntdlrt": ntdlrt}
+def ntmc():
+    """環狀線: one page per station (Y07–Y20) under 搭乘時刻表 › 環狀線, each linking a .odt timetable.
+    新北捷運 publishes no timetable for 安坑輕軌 or 三鶯線: only headways (三鶯線, node 10163) and
+    running-time tables (images: nodes 10098, 10103, 10165)."""
+    for node in range(796, 810):
+        page = save(OUT / "ntmc" / f"node-{node}.html", lambda: get(f"https://www.ntmetro.com.tw/basic/?mode=detail&node={node}")).decode("utf-8", "replace")
+        # a PDF and (mostly) an .odt; several .odt carry another station's title, so both are kept
+        for u, sid, ext in re.findall(r'<a href="(/archive/file/[^"]+\.(odt|pdf))"[^>]*>[^<]*?(Y\d\d)[^<]*</a>', page, flags=re.I) and \
+                [(u, sid, ext) for u, ext, sid in re.findall(r'<a href="(/archive/file/[^"]+\.(odt|pdf))"[^>]*>[^<]*?(Y\d\d)[^<]*</a>', page, flags=re.I)]:
+            save(OUT / "ntmc" / f"{sid}.{ext.lower()}", lambda: get("https://www.ntmetro.com.tw" + html.unescape(u)))
+    save(OUT / "ntmc" / "sanying-headway.html", lambda: get("https://www.ntmetro.com.tw/basic/?node=10163"))
+    import ocr_timetable      # the PDFs are images: read them (macOS only)
+    ocr_timetable.main()
+
+
+JOBS = {"trtc": trtc, "tymc": tymc, "krtc": krtc, "klrt": klrt, "tmrt": tmrt, "ntdlrt": ntdlrt, "ntmc": ntmc}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or JOBS:

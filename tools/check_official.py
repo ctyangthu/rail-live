@@ -153,7 +153,7 @@ def main():
     only = sys.argv[sys.argv.index("--detail") + 1] if "--detail" in sys.argv else None
     paths, line_of = network()
     rows = official.load_all()
-    for op, name in (("TRTC", "台北捷運"), ("NTMC", "新北捷運環狀線（台北捷運官網）"), ("TYMC", "桃園機場捷運"),
+    for op, name in (("TRTC", "台北捷運"), ("NTMC", "新北捷運環狀線（新北捷運官網 PDF）"), ("TYMC", "桃園機場捷運"),
                      ("KRTC", "高雄捷運"), ("KLRT", "高雄環狀輕軌"), ("NTDLRT", "淡海輕軌")):
         mine = [r for r in rows if r["op"] == op]
         if not mine or (only and only != op): continue

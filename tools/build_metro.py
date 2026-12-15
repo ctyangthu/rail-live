@@ -11,7 +11,8 @@ running time. Trains of one route never overtake each other, so the matching kee
 The terminus has no departure of its own; its arrival is the last departure plus the running time.
 
 Where the operator's own timetable differs from TDX (tools/check_official.py), the operator's is used:
-淡海輕軌's whole timetable (TDX still has an older one).
+淡海輕軌's whole timetable (TDX still has an older one) and 環狀線's (TDX's has lists copied from the
+wrong station).
 
 Lines with headways only (文湖線、臺中捷運綠線): there is no timetable to rebuild, so runs are laid out
 from the first train to the last at the middle of the published headway range of each period, with
@@ -87,6 +88,14 @@ def route_paths(op, lid):
 # off-peak 8–10, after 23:00 10–20 minutes; TDX's Frequency is from 2024. [start, end, minutes]
 TMRT_HEADWAYS = {0b0011111: [(360, 420, 9), (420, 540, 6.5), (540, 1020, 9), (1020, 1140, 6.5), (1140, 1380, 9), (1380, 1500, 15)],
                  0b1100000: [(360, 600, 9), (600, 1200, 6.5), (1200, 1380, 9), (1380, 1500, 15)]}
+# One-way times the operators publish, where the running times TDX gives add up to less: 台北捷運
+# 〈路線及班距〉 says 文湖線 takes about 48 minutes; TDX's S2STravelTime adds up to 44.7.
+# 新北捷運's 三鶯線 running-time table says 頂埔—鶯桃福德 32 minutes; TDX's adds up to 28.3.
+ONE_WAY = {("TRTC", "BR"): 48, ("NTMC", "LB"): 32}
+# 新北捷運 says 三鶯線 runs every 6 minutes in the peaks and "離峰及假日約8分鐘"; TDX's weekend timetable is
+# a copy of the weekday one, peaks included. Weekend runs are laid out every 8 minutes between TDX's
+# first and last trains instead (www.ntmetro.com.tw/basic/?node=10163).
+WEEKEND_HEADWAY = {("NTMC", "LB"): 8}
 OFF = official.load_all() if (ROOT / "raw" / "official").exists() else []
 DOW = lambda mask: {w: bool(mask >> k & 1) for k, w in enumerate(WEEK)}
 hhmm = lambda m: f"{int(m) // 60 % 24:02d}:{int(m) % 60:02d}"
@@ -208,6 +217,12 @@ def timetables(op, paths_of):
     mine = [r for r in OFF if r["op"] == op]
     if op == "NTDLRT" and mine:
         recs = ntdlrt_records(mine, paths_of("V"))
+    if op == "NTMC" and mine:
+        # 環狀線 from 新北捷運's own PDFs: TDX copied several stations' lists from their neighbours
+        # (中和 is 景安's, 十四張 and 秀朗橋 weekends are 大坪林's). 三鶯線 keeps TDX's.
+        path = paths_of("Y")[0]
+        recs = [r for r in recs if r["LineID"] != "Y"] + [
+            record("Y", r["sid"], "Y-1", int(r["to"] == path[0]), r["to"], r["mask"], [t for t, _ in r["deps"]]) for r in mine]
     return recs
 
 
@@ -324,11 +339,14 @@ def main():
                     plans.append((mask_of(fr["ServiceDay"]), sorted((minute(h["StartTime"]) if h["StartTime"] != "24:00" else 1440,
                                   (minute(h["EndTime"]) if h["EndTime"] not in ("24:00", "00:00") else 1440),
                                   (h["MinHeadwayMins"] + h["MaxHeadwayMins"]) / 2) for h in fr["Headways"] if h["MaxHeadwayMins"])))
+            scale = 1.0
+            if (op, lid) in ONE_WAY:
+                scale = ONE_WAY[(op, lid)] / sum(expect(0, 0, a, b) for a, b in zip(path, path[1:]))
             for mask, spans in plans:
                 headway = lambda t, spans=spans: next((hw for a, b, hw in spans if a <= t < b), spans[-1][2] if t >= spans[-1][1] else spans[0][2])
                 for direction in (0, 1):
                     seq = path[::-1] if direction else path
-                    for k, times in layout(seq, fl, direction, headway, lambda a, b: expect(0, 0, a, b)):
+                    for k, times in layout(seq, fl, direction, headway, lambda a, b: expect(0, 0, a, b) * scale):
                         stops = tuple(index[(li, s)] for s in seq[k:])
                         trips[(li, 0, direction, 0, stops, times)] |= mask
                         stats[f"{op}-{lid} runs"] += 1
@@ -336,8 +354,26 @@ def main():
             continue
 
         groups = collections.defaultdict(lambda: collections.defaultdict(list))
-        for r in timetables(op, lambda l: lines[next(i for i, x in enumerate(LINES) if x[0] == op and x[1] == l)]["_ids"]):
-            if r["LineID"] != lid: continue
+        recs = [r for r in timetables(op, lambda l: lines[next(i for i, x in enumerate(LINES) if x[0] == op and x[1] == l)]["_ids"])
+                if r["LineID"] == lid]
+        if (op, lid) in WEEKEND_HEADWAY:
+            weekend = 0b1100000
+            path = paths[0]
+            fl = {}
+            for r in recs:
+                if not mask_of(r["ServiceDay"]) & weekend or not r["Timetables"]: continue
+                d = int(path.index(r["DestinationStaionID"]) < path.index(r["StationID"]))
+                ts = [minute(t["DepartureTime"]) for t in r["Timetables"]]
+                a, b = fl.get((r["StationID"], d), (min(ts), max(ts)))
+                fl[(r["StationID"], d)] = (min(a, min(ts)), max(b, max(ts)))
+            scale = ONE_WAY.get((op, lid), 0) / sum(expect(0, 0, a, b) for a, b in zip(path, path[1:])) or 1.0
+            for direction in (0, 1):
+                seq = path[::-1] if direction else path
+                for k, times in layout(seq, fl, direction, lambda t: WEEKEND_HEADWAY[(op, lid)], lambda a, b: expect(0, 0, a, b) * scale):
+                    trips[(li, 0, direction, 0, tuple(index[(li, x)] for x in seq[k:]), times)] |= weekend
+                    stats[f"{op}-{lid} weekend runs from the headway"] += 1
+            recs = [r for r in recs if not mask_of(r["ServiceDay"]) & weekend]
+        for r in recs:
             if r["SrcUpdateTime"] != "official": updated.append(r["SrcUpdateTime"])
             mask = mask_of(r["ServiceDay"])
             for t in r["Timetables"]:
